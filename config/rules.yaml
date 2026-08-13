@@ -1,0 +1,247 @@
+# =============================================================================
+# AI Medical Case Review - Rule Configuration
+# =============================================================================
+#
+# Purpose:
+#   Configuration for the deterministic Prior Authorization rule engine.
+#
+# Important:
+#   These rules belong to the current assignment/prototype.
+#
+#   They must NOT be interpreted as a complete production payer policy or
+#   universally applicable medical guideline.
+#
+# Architecture:
+#
+#   ClinicalFacts
+#        +
+#   Evidence
+#        ↓
+#   app/rules/approval.py
+#        +
+#   this configuration
+#        ↓
+#   C1 / C2 / C3 / C4
+#        ↓
+#   APPROVE / MANUAL_REVIEW
+#
+# The LLM never modifies these values.
+# =============================================================================
+
+
+rule_set:
+  id: "pa-robotic-transbronchial-biopsy"
+
+  version: "1.0"
+
+  description: >
+    Prototype rules for evaluation of Prior Authorization requests for
+    robotic-assisted transbronchial lung biopsy.
+
+  decision_states:
+    approve: "APPROVE"
+    manual_review: "MANUAL_REVIEW"
+
+
+# =============================================================================
+# C1 — Suspicious Pulmonary Nodule
+# =============================================================================
+#
+# The assignment requires evidence of a suspicious pulmonary nodule that
+# requires further investigation.
+#
+# The system can establish C1 using documented imaging characteristics.
+#
+# Missing information should result in UNKNOWN rather than automatic FAIL.
+# =============================================================================
+
+criteria:
+
+  c1_suspicious_nodule:
+
+    enabled: true
+
+    accepted_lung_rads:
+      - "4A"
+      - "4B"
+      - "4X"
+
+    suspicious_morphology:
+      - "part-solid"
+      - "spiculated"
+
+    pet:
+      suv_max_suspicious_threshold: 2.5
+
+    require_any_supporting_signal: true
+
+
+  # ===========================================================================
+  # C2 — Tissue Sampling Recommended
+  # ===========================================================================
+  #
+  # Automatic approval requires explicit documentation that tissue sampling
+  # or biopsy is medically recommended.
+  #
+  # This is intentionally not inferred from the presence of a suspicious
+  # lesion alone.
+  # ===========================================================================
+
+  c2_tissue_sampling:
+
+    enabled: true
+
+    require_explicit_recommendation: true
+
+    accepted_recommendation_fields:
+      - "tissue_sampling_recommended"
+      - "biopsy_recommended"
+
+
+  # ===========================================================================
+  # C3 — Procedure Alignment
+  # ===========================================================================
+  #
+  # The requested procedure must be supported by the documented clinical
+  # situation.
+  #
+  # The prototype expects robotic-assisted transbronchial biopsy and supporting
+  # rationale such as peripheral lesion accessibility or risk reduction.
+  # ===========================================================================
+
+  c3_procedure_alignment:
+
+    enabled: true
+
+    supported_procedures:
+      - "Robotic-Assisted Transbronchial Lung Biopsy"
+
+    supported_cpt_codes:
+      - "31629"
+      - "31632"
+      - "77012"
+
+    require_procedure_rationale: true
+
+    accepted_rationale_signals:
+      - "peripheral lesion"
+      - "airway accessible"
+      - "lower pneumothorax risk"
+      - "COPD"
+      - "electromagnetic navigation"
+      - "CT fluoroscopy"
+
+
+  # ===========================================================================
+  # C4 — Pre-Procedure Suitability
+  # ===========================================================================
+  #
+  # The assignment requires that pre-procedure testing does not identify a
+  # clear blocker.
+  #
+  # The prototype uses the supplied PFT and coagulation values.
+  #
+  # Missing required evidence must produce UNKNOWN.
+  # ===========================================================================
+
+  c4_preprocedure_suitability:
+
+    enabled: true
+
+    pulmonary_function:
+
+      require_fev1: true
+
+      fev1_min_percent_predicted: 60.0
+
+      require_documented_tolerance: false
+
+      require_dlco: true
+
+      # DLCO is currently captured for evidence and auditability,
+      # but the MVP does not apply a separate approval threshold here.
+      dlco_min_percent_predicted: null
+
+    coagulation:
+
+      require_pt: true
+      require_inr: true
+      require_ptt: true
+
+      pt_seconds:
+        min: 11.0
+        max: 13.5
+
+      inr:
+        min: 0.9
+        max: 1.1
+
+      ptt_seconds:
+        min: 25.0
+        max: 35.0
+
+
+# =============================================================================
+# Cross-Document Consistency
+# =============================================================================
+#
+# Material identity conflicts prevent automatic approval.
+#
+# Minor differences can generate warnings without necessarily stopping the
+# workflow.
+# =============================================================================
+
+consistency:
+
+  identity:
+
+    material_fields:
+      - "patient.mrn"
+      - "patient.date_of_birth"
+
+    warning_fields:
+      - "patient.name"
+      - "patient.age"
+
+  material_conflict_blocks_approval: true
+
+
+# =============================================================================
+# Missing Evidence Policy
+# =============================================================================
+#
+# One of the most important safety rules in the system:
+#
+#     missing evidence != failed evidence
+#
+# Therefore:
+#
+#     missing required evidence -> UNKNOWN
+#     UNKNOWN criterion         -> MANUAL_REVIEW
+#
+# =============================================================================
+
+missing_evidence:
+
+  criterion_state: "UNKNOWN"
+
+  automatic_approval_allowed: false
+
+
+# =============================================================================
+# Decision Policy
+# =============================================================================
+
+decision:
+
+  approve_requires_all_criteria_pass: true
+
+  approve_requires_no_material_conflict: true
+
+  unknown_routes_to_manual_review: true
+
+  failed_criterion_routes_to_manual_review: true
+
+  material_conflict_routes_to_manual_review: true
+
+  deny_enabled: false
