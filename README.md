@@ -1,17 +1,23 @@
 # AI Medical Case Review
 
-Production-oriented Prior Authorization review service for processing medical case packets, extracting structured clinical facts, validating cross-document consistency, evaluating deterministic authorization criteria, and producing an auditable recommendation.
+Production-oriented Prior Authorization review service for processing
+medical case packets, extracting structured clinical facts, validating
+cross-document consistency, evaluating deterministic authorization
+criteria, and producing an auditable recommendation.
 
-> **Decision boundary:** the LLM does not make the authorization decision.  
-> `APPROVE` / `MANUAL_REVIEW` is produced by deterministic application rules.
+> **Decision boundary:** the LLM does not make the authorization
+> decision.\
+> `APPROVE` / `MANUAL_REVIEW` is produced by deterministic application
+> rules.
 
----
+------------------------------------------------------------------------
 
 ## Overview
 
-The service processes a Prior Authorization case containing multiple medical documents:
+The service processes a Prior Authorization case containing multiple
+medical documents:
 
-```text
+``` text
 Prior Authorization Request
 Clinical Notes / H&P
 CT Chest Report
@@ -21,7 +27,7 @@ Pulmonary Function Tests
 
 and transforms them through a controlled pipeline:
 
-```text
+``` text
                          Medical Documents
                                 │
                                 ▼
@@ -85,7 +91,7 @@ and transforms them through a controlled pipeline:
                           API Response
 ```
 
----
+------------------------------------------------------------------------
 
 ## Core Design Principles
 
@@ -93,7 +99,7 @@ and transforms them through a controlled pipeline:
 
 The central system invariant is:
 
-```text
+``` text
 same validated facts
 + same consistency result
 + same rule configuration
@@ -107,27 +113,28 @@ LLM output is never authoritative for the final authorization status.
 
 Each stage owns one responsibility:
 
-| Layer | Responsibility |
-|---|---|
-| Parser | Extract text from source documents |
-| Quality | Determine whether parsed content is usable |
-| Extraction | Convert document text into typed document-local facts |
-| Consistency | Detect cross-document conflicts |
-| Assembly | Produce canonical `ClinicalFacts` |
-| Evidence | Attach facts to source provenance |
-| Rules | Evaluate deterministic C1-C4 criteria |
-| Decision | Produce `APPROVE` or `MANUAL_REVIEW` |
-| Reasoning | Explain an already-fixed decision |
-| API | Validate HTTP input and map output |
-| Composition | Construct concrete runtime dependencies |
+  Layer         Responsibility
+  ------------- -------------------------------------------------------
+  Parser        Extract text from source documents
+  Quality       Determine whether parsed content is usable
+  Extraction    Convert document text into typed document-local facts
+  Consistency   Detect cross-document conflicts
+  Assembly      Produce canonical `ClinicalFacts`
+  Evidence      Attach facts to source provenance
+  Rules         Evaluate deterministic C1-C4 criteria
+  Decision      Produce `APPROVE` or `MANUAL_REVIEW`
+  Reasoning     Explain an already-fixed decision
+  API           Validate HTTP input and map output
+  Composition   Construct concrete runtime dependencies
 
 ### Fail-safe behavior
 
-The system must never convert technical uncertainty into an automatic medical approval.
+The system must never convert technical uncertainty into an automatic
+medical approval.
 
 Examples:
 
-```text
+``` text
 Parser failure
     → technical/application failure
 
@@ -150,13 +157,13 @@ All required criteria PASS
 
 There is no automatic `DENY` state in the current workflow.
 
----
+------------------------------------------------------------------------
 
 # Architecture
 
 ## Dependency Direction
 
-```text
+``` text
 ┌───────────────────────────────┐
 │             API               │
 │ cases / runs / diagnostics    │
@@ -182,13 +189,13 @@ Infrastructure
 
 Business logic does not depend on FastAPI or an LLM provider.
 
----
+------------------------------------------------------------------------
 
 ## Review Pipeline
 
 The application orchestration is intentionally linear:
 
-```text
+``` text
 ReviewCaseRequest
        │
        ▼
@@ -224,7 +231,7 @@ ReviewCaseResult
 
 A critical invariant is:
 
-```text
+``` text
 EVALUATION
     ↓
 REASON GENERATION
@@ -232,7 +239,7 @@ REASON GENERATION
 
 Never:
 
-```text
+``` text
 REASON GENERATION
     ↓
 DECISION
@@ -240,17 +247,17 @@ DECISION
 
 The explanation layer consumes the decision; it does not make it.
 
----
+------------------------------------------------------------------------
 
 # Deterministic Criteria
 
 The current rule engine evaluates four criteria.
 
-## C1 — Suspicious Pulmonary Nodule
+## C1 --- Suspicious Pulmonary Nodule
 
 Uses validated evidence such as:
 
-```text
+``` text
 Lung-RADS
 morphology
 SUVmax
@@ -259,19 +266,19 @@ FDG avidity
 
 Possible result:
 
-```text
+``` text
 PASS
 FAIL
 UNKNOWN
 ```
 
----
+------------------------------------------------------------------------
 
-## C2 — Tissue Sampling Recommendation
+## C2 --- Tissue Sampling Recommendation
 
 Checks whether the documentation explicitly supports:
 
-```text
+``` text
 tissue sampling
 or
 biopsy
@@ -279,13 +286,13 @@ biopsy
 
 Suspicious imaging alone does not automatically satisfy C2.
 
----
+------------------------------------------------------------------------
 
-## C3 — Procedure Alignment
+## C3 --- Procedure Alignment
 
 Evaluates whether:
 
-```text
+``` text
 requested procedure
 +
 CPT codes
@@ -295,13 +302,13 @@ documented clinical rationale
 
 align with the configured procedure policy.
 
----
+------------------------------------------------------------------------
 
-## C4 — Pre-Procedure Suitability
+## C4 --- Pre-Procedure Suitability
 
 Evaluates validated:
 
-```text
+``` text
 Pulmonary Function
 ├── FEV1
 ├── DLCO
@@ -313,16 +320,16 @@ Coagulation
 └── PTT
 ```
 
-Thresholds belong to deterministic configuration, not prompts or API response
-mappers.
+Thresholds belong to deterministic configuration, not prompts or API
+response mappers.
 
----
+------------------------------------------------------------------------
 
 # Decision Policy
 
 Final decision precedence:
 
-```text
+``` text
 1. Material consistency conflict
        → MANUAL_REVIEW
 
@@ -339,13 +346,13 @@ Final decision precedence:
 
 This logic is contained in the deterministic rule layer.
 
----
+------------------------------------------------------------------------
 
 # LLM Boundary
 
 The LLM is intended for constrained tasks such as:
 
-```text
+``` text
 document text
       ↓
 structured extraction
@@ -355,7 +362,7 @@ Pydantic validation
 
 and, where configured:
 
-```text
+``` text
 authoritative deterministic decision
       ↓
 controlled explanation generation
@@ -363,7 +370,7 @@ controlled explanation generation
 
 The LLM must not:
 
-```text
+``` text
 change APPROVE → MANUAL_REVIEW
 change MANUAL_REVIEW → APPROVE
 
@@ -376,16 +383,16 @@ replace deterministic C1-C4 evaluation
 silently resolve material identity conflicts
 ```
 
-Provider-specific code must remain behind an abstraction rather than being
-embedded in API endpoints or domain rules.
+Provider-specific code must remain behind an abstraction rather than
+being embedded in API endpoints or domain rules.
 
----
+------------------------------------------------------------------------
 
 # Repository Structure
 
 High-level structure:
 
-```text
+``` text
 medical-review/
 │
 ├── app/
@@ -443,74 +450,74 @@ medical-review/
 
 The exact tree may evolve as runtime integrations are completed.
 
----
+------------------------------------------------------------------------
 
 # Requirements
 
 Recommended development environment:
 
-```text
+``` text
 Python 3.12+
 uv
 ```
 
 Verify:
 
-```bash
+``` bash
 python3 --version
 uv --version
 ```
 
----
+------------------------------------------------------------------------
 
 # Installation
 
 ## 1. Enter the repository
 
-```bash
+``` bash
 cd medical-review
 ```
 
 ## 2. Create the project environment
 
-```bash
+``` bash
 uv venv
 ```
 
 ## 3. Install dependencies
 
-```bash
+``` bash
 uv sync --extra dev
 ```
 
 If the project uses the editable extras workflow:
 
-```bash
+``` bash
 uv pip install -e ".[dev]"
 ```
 
 Use `uv run` for project commands to ensure execution happens inside the
 project environment.
 
----
+------------------------------------------------------------------------
 
 # Environment Configuration
 
 Create the local environment file:
 
-```bash
+``` bash
 cp .env.example .env
 ```
 
 Then edit:
 
-```bash
+``` bash
 nano .env
 ```
 
 Example configuration:
 
-```env
+``` env
 ENVIRONMENT=development
 
 OPENAI_API_KEY=
@@ -525,7 +532,7 @@ RULE_CONFIG_PATH=config/rules.yaml
 
 Never commit:
 
-```text
+``` text
 .env
 API keys
 tokens
@@ -533,15 +540,16 @@ credentials
 medical production data
 ```
 
-`.env.example` must contain configuration names and safe example values only.
+`.env.example` must contain configuration names and safe example values
+only.
 
----
+------------------------------------------------------------------------
 
 # Configuration Verification
 
 Verify settings independently before starting the API:
 
-```bash
+``` bash
 uv run python - <<'PY'
 from app.config import get_settings
 
@@ -557,13 +565,14 @@ PY
 
 A configured runtime should report:
 
-```text
+``` text
 OpenAI configured: True
 ```
 
-when the LLM integration requires OpenAI and a valid key has been supplied.
+when the LLM integration requires OpenAI and a valid key has been
+supplied.
 
----
+------------------------------------------------------------------------
 
 # Development Environment
 
@@ -571,59 +580,59 @@ Avoid mixing unrelated virtual environments with the project `.venv`.
 
 If the terminal shows an older environment:
 
-```text
+``` text
 (env)
 ```
 
 deactivate it:
 
-```bash
+``` bash
 deactivate
 ```
 
 Then use:
 
-```bash
+``` bash
 uv run python --version
 ```
 
 Check which interpreter `uv` is using:
 
-```bash
+``` bash
 uv run which python
 ```
 
 The expected interpreter should belong to:
 
-```text
+``` text
 medical-review/.venv/
 ```
 
----
+------------------------------------------------------------------------
 
 # Static Compilation Check
 
 Compile the application:
 
-```bash
+``` bash
 uv run python -m compileall app
 ```
 
 Check only the composition root:
 
-```bash
+``` bash
 uv run python -m py_compile app/main.py
 ```
 
 No output indicates successful compilation.
 
----
+------------------------------------------------------------------------
 
 # Running the Service
 
 ## Development
 
-```bash
+``` bash
 uv run uvicorn app.main:app \
     --host 0.0.0.0 \
     --port 8000 \
@@ -632,7 +641,7 @@ uv run uvicorn app.main:app \
 
 ## Standard runtime
 
-```bash
+``` bash
 uv run uvicorn app.main:app \
     --host 0.0.0.0 \
     --port 8000
@@ -640,29 +649,29 @@ uv run uvicorn app.main:app \
 
 The API listens on:
 
-```text
+``` text
 http://localhost:8000
 ```
 
----
+------------------------------------------------------------------------
 
 # Health and Diagnostics
 
 ## Liveness
 
-```http
+``` http
 GET /health
 ```
 
 Test:
 
-```bash
+``` bash
 curl -s http://localhost:8000/health
 ```
 
 Expected:
 
-```json
+``` json
 {
   "status": "ok"
 }
@@ -673,23 +682,23 @@ Expected:
 It verifies that the HTTP process can respond. It must not process PDFs,
 evaluate medical criteria, or depend on external LLM availability.
 
----
+------------------------------------------------------------------------
 
 ## Dependency Diagnostics
 
-```http
+``` http
 GET /api/v1/diagnostics
 ```
 
 Test:
 
-```bash
+``` bash
 curl -s http://localhost:8000/api/v1/diagnostics
 ```
 
 Diagnostics and liveness are deliberately separate:
 
-```text
+``` text
 GET /health
     │
     └── Is this process alive?
@@ -700,67 +709,67 @@ GET /api/v1/diagnostics
     └── What is the state of configured runtime dependencies?
 ```
 
----
+------------------------------------------------------------------------
 
 # API
 
 Base API namespace:
 
-```text
+``` text
 /api/v1
 ```
 
 ## Endpoints
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/health` | Process liveness |
-| `POST` | `/api/v1/cases/{case_id}/review` | Execute case review |
-| `GET` | `/api/v1/runs/{run_id}` | Inspect a run |
-| `GET` | `/api/v1/runs/{run_id}/events` | Inspect run events |
-| `GET` | `/api/v1/diagnostics` | Runtime diagnostics |
+  Method   Endpoint                           Purpose
+  -------- ---------------------------------- ---------------------
+  `GET`    `/health`                          Process liveness
+  `POST`   `/api/v1/cases/{case_id}/review`   Execute case review
+  `GET`    `/api/v1/runs/{run_id}`            Inspect a run
+  `GET`    `/api/v1/runs/{run_id}/events`     Inspect run events
+  `GET`    `/api/v1/diagnostics`              Runtime diagnostics
 
----
+------------------------------------------------------------------------
 
 # API Documentation
 
 Swagger UI:
 
-```text
+``` text
 http://localhost:8000/docs
 ```
 
 ReDoc:
 
-```text
+``` text
 http://localhost:8000/redoc
 ```
 
 OpenAPI schema:
 
-```text
+``` text
 http://localhost:8000/openapi.json
 ```
 
 Verify OpenAPI from the command line:
 
-```bash
+``` bash
 curl -s http://localhost:8000/openapi.json
 ```
 
----
+------------------------------------------------------------------------
 
 # Review API
 
 Primary endpoint:
 
-```http
+``` http
 POST /api/v1/cases/{case_id}/review
 ```
 
 Conceptual execution:
 
-```text
+``` text
 HTTP Request
       │
       ▼
@@ -785,16 +794,17 @@ CaseReviewResponseMapper
 HTTP Response
 ```
 
-The API layer maps domain/application results. It must not create new clinical
-facts or medical thresholds.
+The API layer maps domain/application results. It must not create new
+clinical facts or medical thresholds.
 
----
+------------------------------------------------------------------------
 
 ## Golden Case API Request
 
-With the API running on port `8000`, execute the complete five-document golden case:
+With the API running on port `8000`, execute the complete five-document
+golden case:
 
-```sh
+``` sh
 curl -sS -X POST \
   http://127.0.0.1:8000/api/v1/cases/PA-2025-847291/review \
   -H 'Content-Type: application/json' \
@@ -829,15 +839,16 @@ curl -sS -X POST \
   }' | python -m json.tool
 ```
 
-This sends the five golden-case PDFs through the real review endpoint and pretty-prints the JSON response.
+This sends the five golden-case PDFs through the real review endpoint
+and pretty-prints the JSON response.
 
----
+------------------------------------------------------------------------
 
 # Public Response Contract
 
 Target response structure:
 
-```json
+``` json
 {
   "case_id": "PA-2025-847291",
   "patient": {
@@ -873,7 +884,137 @@ Target response structure:
 The final shape is produced at the API boundary from validated internal
 application results.
 
----
+------------------------------------------------------------------------
+
+# How to Receive the Recommendation
+
+The recommendation is returned by the main review endpoint after the
+complete case packet has passed through parsing, structured extraction,
+cross-document consistency checks, evidence construction, and
+deterministic C1-C4 evaluation.
+
+Start the API and submit the case using:
+
+``` bash
+curl -sS -X POST \
+  http://127.0.0.1:8000/api/v1/cases/PA-2025-847291/review \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "documents": [
+      {
+        "document_id": "01_Prior_Auth_Request_Form",
+        "document_type": "PRIOR_AUTH",
+        "path": "data/input/golden_case/01_Prior_Auth_Request_Form.pdf"
+      },
+      {
+        "document_id": "02_Clinical_Notes_H_and_P",
+        "document_type": "CLINICAL_NOTES",
+        "path": "data/input/golden_case/02_Clinical_Notes_H_and_P.pdf"
+      },
+      {
+        "document_id": "03_CT_Chest_Report",
+        "document_type": "CT_CHEST",
+        "path": "data/input/golden_case/03_CT_Chest_Report.pdf"
+      },
+      {
+        "document_id": "04_Laboratory_Results",
+        "document_type": "LAB_RESULTS",
+        "path": "data/input/golden_case/04_Laboratory_Results.pdf"
+      },
+      {
+        "document_id": "05_Pulmonary_Function_Tests",
+        "document_type": "PFT",
+        "path": "data/input/golden_case/05_Pulmonary_Function_Tests.pdf"
+      }
+    ]
+  }' | python -m json.tool
+```
+
+The result is available in the `recommendation` object:
+
+``` json
+{
+  "recommendation": {
+    "status": "APPROVE",
+    "reason": "The clinical findings support tissue diagnosis, and the requested procedure is appropriate based on the lesion location and the patient's pulmonary condition."
+  }
+}
+```
+
+`status` is produced by deterministic application rules and is currently
+either `APPROVE` or `MANUAL_REVIEW`. The LLM may extract structured
+facts and generate the controlled explanation, but it cannot change the
+final recommendation. A material cross-document conflict, failed
+criterion, or unresolved required criterion results in `MANUAL_REVIEW`;
+all C1-C4 criteria must pass with no material conflict for `APPROVE`.
+
+------------------------------------------------------------------------
+
+# Known Limitations and Future Improvements
+
+This implementation is intentionally scoped as a focused Prior
+Authorization review system rather than a complete production clinical
+platform.
+
+-   **PDF extraction is primarily text-based.** The current parser is
+    best suited to digitally generated PDFs. Scanned documents,
+    handwriting, complex tables, unusual layouts, or low-quality images
+    may require OCR or vision-based extraction. With more time, a
+    fallback OCR/vision pipeline with extraction-quality scoring would
+    improve document coverage.
+-   **Structured extraction still depends partly on an LLM.** Critical
+    fields such as an explicitly labeled DOB now have deterministic
+    reconciliation, but other clinical fields may still be missed or
+    interpreted incorrectly. More deterministic validators, field-level
+    confidence, provenance, and document-specific extraction rules could
+    reduce this risk.
+-   **The supported document set is limited.** The current workflow is
+    designed around Prior Authorization, Clinical Notes/H&P, CT Chest,
+    Laboratory Results, and PFT documents. A production system should
+    support additional document types through versioned extraction
+    schemas and document-specific adapters.
+-   **Clinical policy is intentionally narrow.** The deterministic
+    engine evaluates the configured C1-C4 criteria for the current use
+    case. It is not a general medical decision engine. Additional
+    procedures and policies would require separately validated and
+    versioned rule configurations.
+-   **The decision space contains only `APPROVE` and `MANUAL_REVIEW`.**
+    The system intentionally does not automatically deny a case. Cases
+    with missing evidence, failed criteria, unknown criteria, or
+    material conflicts are routed to manual review.
+-   **Cross-document identity handling is conservative.** Material
+    patient-identity disagreements prevent automatic approval. More time
+    could be used to add richer identity provenance, confidence scoring,
+    and an auditable reconciliation workflow without weakening this
+    safety boundary.
+-   **Real-provider behavior requires broader E2E validation.** Unit and
+    component tests protect individual layers, but production readiness
+    requires repeated golden-case and adversarial E2E testing with real
+    PDFs and the configured LLM provider.
+-   **Observability can be expanded.** The system already distinguishes
+    `case_id`, `run_id`, and `trace_id`, but production deployment would
+    benefit from distributed tracing, latency/token metrics, structured
+    stage-level error analytics, and privacy-aware dashboards.
+-   **Security and compliance require deployment-specific work.** A real
+    PHI environment would require organization-approved authentication
+    and authorization, encryption, secret management, audit retention,
+    PHI-safe logging, access controls, and the applicable compliance
+    review.
+-   **Performance has not been the primary optimization target.** PDF
+    parsing and LLM extraction can be parallelized or cached more
+    aggressively. Production work could add bounded concurrency,
+    retries, provider fallbacks, request-level timeouts, and
+    cost/latency monitoring while preserving deterministic decision
+    behavior.
+
+The most valuable next improvement would be to extend the current
+provenance model so every decision-relevant extracted field can be
+traced directly to its document, page, source excerpt, extraction
+method, and validation status. This would improve debugging, reviewer
+trust, and auditability without changing the deterministic authorization
+boundary.
+
+------------------------------------------------------------------------
 
 # Testing
 
@@ -881,45 +1022,45 @@ The project separates tests by architectural responsibility.
 
 ## Complete test suite
 
-```bash
+``` bash
 uv run python -m pytest -v
 ```
 
 Fail immediately on the first error:
 
-```bash
+``` bash
 uv run python -m pytest -x -v
 ```
 
 Show stdout and logging:
 
-```bash
+``` bash
 uv run python -m pytest -s -v
 ```
 
 Show local variables on failure:
 
-```bash
+``` bash
 uv run python -m pytest -l -v
 ```
 
----
+------------------------------------------------------------------------
 
 ## Unit Tests
 
 Run all unit tests:
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit \
     -v
 ```
 
----
+------------------------------------------------------------------------
 
 ## ReviewCase Orchestration
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/application/test_review_case.py \
     -v
@@ -927,7 +1068,7 @@ uv run python -m pytest \
 
 These tests validate application orchestration and boundaries such as:
 
-```text
+``` text
 document identity preservation
 parsing quality behavior
 extraction validation
@@ -940,17 +1081,17 @@ reason-generation ordering
 
 A particularly important invariant is:
 
-```text
+``` text
 deterministic evaluation
         ↓
 reason generation
 ```
 
----
+------------------------------------------------------------------------
 
 ## Cases API
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/api/test_cases.py \
     -v
@@ -958,7 +1099,7 @@ uv run python -m pytest \
 
 This validates:
 
-```text
+``` text
 request validation
 request → application mapping
 application → response mapping
@@ -966,31 +1107,31 @@ error translation
 public response contract
 ```
 
----
+------------------------------------------------------------------------
 
 ## Runs API
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/api/test_runs.py \
     -v
 ```
 
----
+------------------------------------------------------------------------
 
 ## Diagnostics API
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/api/test_diagnostics.py \
     -v
 ```
 
----
+------------------------------------------------------------------------
 
 ## Application Composition
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/test_main.py \
     -v
@@ -998,7 +1139,7 @@ uv run python -m pytest \
 
 This verifies:
 
-```text
+``` text
 application factory
 application metadata
 dependency container
@@ -1008,11 +1149,11 @@ router registration
 OpenAPI
 ```
 
----
+------------------------------------------------------------------------
 
 ## API Test Group
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/unit/api/test_cases.py \
     tests/unit/api/test_runs.py \
@@ -1021,14 +1162,14 @@ uv run python -m pytest \
     -v
 ```
 
----
+------------------------------------------------------------------------
 
 # Golden-Case E2E Test
 
-The E2E test is intended to process the five supplied source documents through
-the real runtime:
+The E2E test is intended to process the five supplied source documents
+through the real runtime:
 
-```text
+``` text
 01_Prior_Auth_Request_Form.pdf
 02_Clinical_Notes_H_and_P.pdf
 03_CT_Chest_Report.pdf
@@ -1038,7 +1179,7 @@ the real runtime:
 
 Run:
 
-```bash
+``` bash
 uv run python -m pytest \
     tests/e2e/test_golden_case.py \
     -v
@@ -1046,7 +1187,7 @@ uv run python -m pytest \
 
 The golden test should eventually verify:
 
-```text
+``` text
 real PDFs
    ↓
 real parser
@@ -1070,13 +1211,13 @@ public API contract
 
 It should not replace core pipeline stages with fakes.
 
----
+------------------------------------------------------------------------
 
 # Docker
 
 Build:
 
-```bash
+``` bash
 docker build -t medical-review:local .
 
 
@@ -1085,7 +1226,7 @@ docker build -t medical-review:local .
 
 Run:
 
-```bash
+``` bash
 docker run --rm \
   --env-file .env \
   -p 8000:8000 \
@@ -1094,13 +1235,13 @@ docker run --rm \
 
 Verify:
 
-```bash
+``` bash
 curl -s http://localhost:8000/health
 ```
 
 Expected:
 
-```json
+``` json
 {
   "status": "ok"
 }
@@ -1108,7 +1249,7 @@ Expected:
 
 Do not bake `.env` or API credentials into the image.
 
----
+------------------------------------------------------------------------
 
 # Rule Configuration
 
@@ -1117,15 +1258,16 @@ configuration.
 
 Example location:
 
-```text
+``` text
 config/rules.yaml
 ```
 
-Configuration is loaded into typed rule models and consumed by the rule engine.
+Configuration is loaded into typed rule models and consumed by the rule
+engine.
 
 The following must not be duplicated in:
 
-```text
+``` text
 FastAPI handlers
 LLM prompts
 response mappers
@@ -1133,10 +1275,10 @@ PDF parsers
 reason generators
 ```
 
-The rule version should remain traceable so a decision can be associated with
-the exact deterministic policy used to produce it.
+The rule version should remain traceable so a decision can be associated
+with the exact deterministic policy used to produce it.
 
----
+------------------------------------------------------------------------
 
 # Provenance and Evidence
 
@@ -1144,7 +1286,7 @@ Extracted information must retain document provenance.
 
 Conceptually:
 
-```text
+``` text
 PDF
  │
  └── document_id
@@ -1164,16 +1306,16 @@ PDF
 
 The application must not silently infer provenance for an unknown field.
 
-Document identity mismatches are validation failures rather than facts that
-should be silently corrected.
+Document identity mismatches are validation failures rather than facts
+that should be silently corrected.
 
----
+------------------------------------------------------------------------
 
 # Observability
 
 The runtime model distinguishes:
 
-```text
+``` text
 case_id
 run_id
 trace_id
@@ -1181,7 +1323,7 @@ trace_id
 
 These identifiers serve different purposes:
 
-```text
+``` text
 case_id
     business/medical case identity
 
@@ -1194,7 +1336,7 @@ trace_id
 
 Run inspection is exposed through:
 
-```text
+``` text
 GET /api/v1/runs/{run_id}
 
 GET /api/v1/runs/{run_id}/events
@@ -1202,14 +1344,14 @@ GET /api/v1/runs/{run_id}/events
 
 Logs must not expose:
 
-```text
+``` text
 API keys
 credentials
 authorization headers
 unnecessary medical payloads
 ```
 
----
+------------------------------------------------------------------------
 
 # Error Handling
 
@@ -1217,7 +1359,7 @@ The API must distinguish technical failures from clinical decisions.
 
 Incorrect:
 
-```text
+``` text
 PDF parsing failed
       ↓
 MANUAL_REVIEW
@@ -1225,7 +1367,7 @@ MANUAL_REVIEW
 
 Correct:
 
-```text
+``` text
 PDF parsing failed
       ↓
 technical/application error
@@ -1233,7 +1375,7 @@ technical/application error
 
 Whereas:
 
-```text
+``` text
 PDF parsed successfully
       ↓
 clinical evidence genuinely insufficient
@@ -1246,7 +1388,7 @@ MANUAL_REVIEW
 Similarly, invalid provenance or invalid extraction output must not be
 converted into a medical recommendation.
 
----
+------------------------------------------------------------------------
 
 # Security Considerations
 
@@ -1254,7 +1396,7 @@ The service processes sensitive medical information.
 
 Production deployments should enforce, at minimum:
 
-```text
+``` text
 TLS
 authentication
 authorization
@@ -1269,44 +1411,45 @@ container hardening
 retention controls
 ```
 
-Production PHI should not be written to application logs unless explicitly
-required and protected by the deployment's security and compliance controls.
+Production PHI should not be written to application logs unless
+explicitly required and protected by the deployment's security and
+compliance controls.
 
----
+------------------------------------------------------------------------
 
 # Production Readiness
 
 Before production deployment, verify:
 
-- [ ] All runtime dependencies are wired through `main.py`
-- [ ] LLM credentials are loaded from secure configuration
-- [ ] No credentials are committed to Git
-- [ ] Rule configuration is versioned
-- [ ] `/health` is lightweight and reliable
-- [ ] Dependency diagnostics reflect real dependency state
-- [ ] All unit tests pass
-- [ ] Golden E2E test passes
-- [ ] API contract tests pass
-- [ ] Parser failures fail safely
-- [ ] LLM failures fail safely
-- [ ] Extraction schema validation is enforced
-- [ ] Provenance validation is enforced
-- [ ] Material conflicts prevent automatic approval
-- [ ] Missing evidence cannot become fabricated facts
-- [ ] Reason generation cannot modify the decision
-- [ ] Logs do not expose secrets
-- [ ] PHI logging policy is defined
-- [ ] Container runs as a non-root user
-- [ ] Dependency versions are reproducible
-- [ ] Deployment health checks are configured
+-   [ ] All runtime dependencies are wired through `main.py`
+-   [ ] LLM credentials are loaded from secure configuration
+-   [ ] No credentials are committed to Git
+-   [ ] Rule configuration is versioned
+-   [ ] `/health` is lightweight and reliable
+-   [ ] Dependency diagnostics reflect real dependency state
+-   [ ] All unit tests pass
+-   [ ] Golden E2E test passes
+-   [ ] API contract tests pass
+-   [ ] Parser failures fail safely
+-   [ ] LLM failures fail safely
+-   [ ] Extraction schema validation is enforced
+-   [ ] Provenance validation is enforced
+-   [ ] Material conflicts prevent automatic approval
+-   [ ] Missing evidence cannot become fabricated facts
+-   [ ] Reason generation cannot modify the decision
+-   [ ] Logs do not expose secrets
+-   [ ] PHI logging policy is defined
+-   [ ] Container runs as a non-root user
+-   [ ] Dependency versions are reproducible
+-   [ ] Deployment health checks are configured
 
----
+------------------------------------------------------------------------
 
 # Current Runtime Status
 
 The codebase contains the major architectural layers for:
 
-```text
+``` text
 API
 application orchestration
 domain models
@@ -1320,17 +1463,17 @@ diagnostics
 run inspection
 ```
 
-The production composition root must only claim integrations that are actually
-wired.
+The production composition root must only claim integrations that are
+actually wired.
 
-In particular, the full external LLM and real five-PDF E2E path should be
-considered production-ready only after the concrete runtime dependencies are
-constructed in `app/main.py`, exposed to the case endpoint, and validated by
-the golden-case E2E test.
+In particular, the full external LLM and real five-PDF E2E path should
+be considered production-ready only after the concrete runtime
+dependencies are constructed in `app/main.py`, exposed to the case
+endpoint, and validated by the golden-case E2E test.
 
 This distinction is intentional:
 
-```text
+``` text
 implemented component
         ≠
 production-wired component
@@ -1338,11 +1481,11 @@ production-wired component
 E2E-verified component
 ```
 
----
+------------------------------------------------------------------------
 
 # Quick Start
 
-```bash
+``` bash
 # Enter repository
 cd medical-review
 
@@ -1373,17 +1516,17 @@ uv run uvicorn app.main:app \
 
 Verify from another terminal:
 
-```bash
+``` bash
 curl -s http://localhost:8000/health
 ```
 
 Then open:
 
-```text
+``` text
 http://localhost:8000/docs
 ```
 
----
+------------------------------------------------------------------------
 
 # License
 
