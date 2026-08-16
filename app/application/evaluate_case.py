@@ -46,6 +46,10 @@ from app.domain.decisions import (
 from app.domain.evidence import EvidenceCollection
 from app.domain.facts import ClinicalFacts
 from app.rules.approval import evaluate_approval
+from app.rules.coagulation import (
+    CoagulationAssessment,
+    evaluate_coagulation,
+)
 from app.rules.config import RuleConfig
 
 
@@ -90,6 +94,14 @@ class CaseEvaluationResult(BaseModel):
     consistency: ConsistencyResult
 
     evidence: EvidenceCollection
+
+    coagulation: CoagulationAssessment | None = Field(
+        default=None,
+        description=(
+            "Deterministic coagulation assessment produced from the same "
+            "configured ranges used by criterion C4."
+        ),
+    )
 
     rule_version: str = Field(
         ...,
@@ -170,6 +182,16 @@ def evaluate_case(
         evidence=evidence,
     )
 
+    coagulation = evaluate_coagulation(
+        facts=facts.coagulation,
+        config=(
+            rule_config
+            .criteria
+            .c4_preprocedure_suitability
+            .coagulation
+        ),
+    )
+
     decision = evaluate_approval(
         facts=facts,
         evidence=evidence,
@@ -184,6 +206,7 @@ def evaluate_case(
         criteria=decision.criteria,
         consistency=consistency,
         evidence=evidence,
+        coagulation=coagulation,
         rule_version=decision.rule_version,
     )
 

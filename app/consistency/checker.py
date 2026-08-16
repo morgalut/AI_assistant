@@ -58,6 +58,7 @@ from app.domain.case import (
     ConsistencyResult,
 )
 from app.domain.documents import DocumentType
+from app.rules.config import ConsistencyConfig
 
 
 # =============================================================================
@@ -325,6 +326,30 @@ def _build_conflict(
     )
 
 
+def _configured_severity(
+    *,
+    field: str,
+    config: ConsistencyConfig | None,
+    default: ConflictSeverity,
+) -> ConflictSeverity:
+    """Resolve conflict severity from the active consistency policy.
+
+    When no configuration is supplied, preserve the historical deterministic
+    behavior used by low-level unit tests and standalone callers.
+    """
+
+    if config is None:
+        return default
+
+    if field in config.identity.material_fields:
+        return ConflictSeverity.MATERIAL
+
+    if field in config.identity.warning_fields:
+        return ConflictSeverity.WARNING
+
+    return default
+
+
 # =============================================================================
 # Individual Checks
 # =============================================================================
@@ -332,6 +357,8 @@ def _build_conflict(
 
 def check_mrn_consistency(
     identities: list[DocumentIdentity],
+    *,
+    config: ConsistencyConfig | None = None,
 ) -> list[ConsistencyConflict]:
     """
     Compare MRNs across documents.
@@ -359,7 +386,11 @@ def check_mrn_consistency(
     return [
         _build_conflict(
             field="patient.mrn",
-            severity=ConflictSeverity.MATERIAL,
+            severity=_configured_severity(
+                field="patient.mrn",
+                config=config,
+                default=ConflictSeverity.MATERIAL,
+            ),
             grouped_values=grouped,
             message=(
                 "Different patient MRNs were identified across "
@@ -371,6 +402,8 @@ def check_mrn_consistency(
 
 def check_dob_consistency(
     identities: list[DocumentIdentity],
+    *,
+    config: ConsistencyConfig | None = None,
 ) -> list[ConsistencyConflict]:
     """
     Compare patient DOB across documents.
@@ -392,7 +425,11 @@ def check_dob_consistency(
     return [
         _build_conflict(
             field="patient.date_of_birth",
-            severity=ConflictSeverity.MATERIAL,
+            severity=_configured_severity(
+                field="patient.date_of_birth",
+                config=config,
+                default=ConflictSeverity.MATERIAL,
+            ),
             grouped_values=grouped,
             message=(
                 "Different patient dates of birth were identified "
@@ -404,6 +441,8 @@ def check_dob_consistency(
 
 def check_name_consistency(
     identities: list[DocumentIdentity],
+    *,
+    config: ConsistencyConfig | None = None,
 ) -> list[ConsistencyConflict]:
     """
     Compare normalized patient names.
@@ -436,7 +475,11 @@ def check_name_consistency(
     return [
         _build_conflict(
             field="patient.name",
-            severity=ConflictSeverity.MATERIAL,
+            severity=_configured_severity(
+                field="patient.name",
+                config=config,
+                default=ConflictSeverity.MATERIAL,
+            ),
             grouped_values=grouped,
             message=(
                 "Different patient names were identified across "
@@ -448,6 +491,8 @@ def check_name_consistency(
 
 def check_age_consistency(
     identities: list[DocumentIdentity],
+    *,
+    config: ConsistencyConfig | None = None,
 ) -> list[ConsistencyConflict]:
     """
     Compare explicitly documented ages.
@@ -493,10 +538,16 @@ def check_age_consistency(
 
     difference = maximum_age - minimum_age
 
-    severity = (
+    default_severity = (
         ConflictSeverity.WARNING
         if difference <= 1
         else ConflictSeverity.MATERIAL
+    )
+
+    severity = _configured_severity(
+        field="patient.age",
+        config=config,
+        default=default_severity,
     )
 
     document_ids = [
@@ -602,6 +653,8 @@ def check_missing_identity(
 
 def check_consistency(
     identities: list[DocumentIdentity],
+    *,
+    config: ConsistencyConfig | None = None,
 ) -> ConsistencyResult:
     """
     Run all deterministic cross-document identity checks.
@@ -628,19 +681,31 @@ def check_consistency(
     conflicts: list[ConsistencyConflict] = []
 
     conflicts.extend(
-        check_mrn_consistency(identities)
+        check_mrn_consistency(
+            identities,
+            config=config,
+        )
     )
 
     conflicts.extend(
-        check_dob_consistency(identities)
+        check_dob_consistency(
+            identities,
+            config=config,
+        )
     )
 
     conflicts.extend(
-        check_name_consistency(identities)
+        check_name_consistency(
+            identities,
+            config=config,
+        )
     )
 
     conflicts.extend(
-        check_age_consistency(identities)
+        check_age_consistency(
+            identities,
+            config=config,
+        )
     )
 
     conflicts.extend(
@@ -658,25 +723,28 @@ def check_consistency(
 
 
 class ConsistencyChecker:
+    """Application-friendly consistency service using active policy.
+
+    The checker remains deterministic. Configuration controls whether a
+    detected identity disagreement is a WARNING or MATERIAL conflict.
     """
-    Stateless application-friendly wrapper.
 
-    Using this class allows application services to depend on a checker
-    object while keeping the underlying implementation as pure functions.
+    def __init__(
+        self,
+        config: ConsistencyConfig | None = None,
+    ) -> None:
+        self._config = config
 
-    Example:
-
-        checker = ConsistencyChecker()
-
-        result = checker.check(
-            identities
-        )
-    """
+    @property
+    def config(self) -> ConsistencyConfig | None:
+        return self._config
 
     def check(
         self,
         identities: list[DocumentIdentity],
     ) -> ConsistencyResult:
         return check_consistency(
-            identities
+            identities,
+            config=self._config,
         )
+

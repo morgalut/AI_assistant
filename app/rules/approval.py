@@ -58,6 +58,7 @@ from app.domain.decisions import (
 from app.domain.evidence import EvidenceCollection
 from app.domain.facts import ClinicalFacts
 from app.rules.config import RuleConfig
+from app.rules.coagulation import evaluate_coagulation
 
 
 # =============================================================================
@@ -680,61 +681,16 @@ def evaluate_c4_preprocedure_suitability(
             )
 
     # ---------------------------------------------------------------------
-    # PT
+    # Coagulation
     # ---------------------------------------------------------------------
 
-    pt = facts.coagulation.pt_seconds
+    coagulation = evaluate_coagulation(
+        facts=facts.coagulation,
+        config=coagulation_rule,
+    )
 
-    if pt is None:
-        if coagulation_rule.require_pt:
-            missing.append("PT")
-
-    elif not coagulation_rule.pt_seconds.contains(pt):
-        blockers.append(
-            (
-                f"PT {pt}s is outside the configured range "
-                f"{coagulation_rule.pt_seconds.min}-"
-                f"{coagulation_rule.pt_seconds.max}s"
-            )
-        )
-
-    # ---------------------------------------------------------------------
-    # INR
-    # ---------------------------------------------------------------------
-
-    inr = facts.coagulation.inr
-
-    if inr is None:
-        if coagulation_rule.require_inr:
-            missing.append("INR")
-
-    elif not coagulation_rule.inr.contains(inr):
-        blockers.append(
-            (
-                f"INR {inr} is outside the configured range "
-                f"{coagulation_rule.inr.min}-"
-                f"{coagulation_rule.inr.max}"
-            )
-        )
-
-    # ---------------------------------------------------------------------
-    # PTT
-    # ---------------------------------------------------------------------
-
-    ptt = facts.coagulation.ptt_seconds
-
-    if ptt is None:
-        if coagulation_rule.require_ptt:
-            missing.append("PTT")
-
-    elif not coagulation_rule.ptt_seconds.contains(ptt):
-        blockers.append(
-            (
-                f"PTT {ptt}s is outside the configured range "
-                f"{coagulation_rule.ptt_seconds.min}-"
-                f"{coagulation_rule.ptt_seconds.max}s"
-            )
-        )
+    missing.extend(coagulation.missing)
+    blockers.extend(coagulation.blockers)
 
     # ---------------------------------------------------------------------
     # Explicit blockers have priority

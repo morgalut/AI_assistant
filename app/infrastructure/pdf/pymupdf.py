@@ -74,7 +74,7 @@ from app.parsing.base import (
 
 
 PARSER_NAME = "pymupdf"
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 
 # =============================================================================
@@ -344,7 +344,11 @@ class PyMuPDFParser:
         - rewrite medical terminology;
         - combine medical values;
         - remove punctuation;
+        - rewrite or normalize dates;
         - infer missing text.
+
+        Identity labels and date punctuation must survive byte-for-byte except
+        for newline and trailing-whitespace normalization.
         """
 
         normalized = (

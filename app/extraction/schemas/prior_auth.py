@@ -111,18 +111,28 @@ class PriorAuthPatient(PriorAuthModel):
 
     date_of_birth: date | None = Field(
         default=None,
-        description="Patient date of birth when documented.",
+        description=(
+            "Patient date of birth only when explicitly documented as DOB/date "
+            "of birth. Never derive it from age or another date."
+        ),
     )
 
     mrn: str | None = Field(
         default=None,
-        description="Medical Record Number when documented.",
+        description=(
+            "Medical Record Number only when explicitly identified as MRN or "
+            "Medical Record Number. Never place Medicare ID/MBI, insurance "
+            "member ID, beneficiary ID, policy number, authorization/tracking "
+            "number, accession number, or document ID in this field."
+        ),
     )
 
     member_id: str | None = Field(
         default=None,
         description=(
-            "Insurance/member identifier when explicitly documented."
+            "Insurance/member identifier when explicitly documented, including "
+            "Medicare ID / Medicare Beneficiary Identifier (MBI). This value "
+            "must remain separate from mrn."
         ),
     )
 

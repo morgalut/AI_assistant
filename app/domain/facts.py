@@ -164,6 +164,15 @@ class PulmonaryNoduleFacts(BaseModel):
         description="Anatomical location of the pulmonary nodule.",
     )
 
+    finding: str | None = Field(
+        default=None,
+        description=(
+            "Canonical source-supported pulmonary finding summary. "
+            "This value must come from extracted report content and must "
+            "not be inferred by the API layer."
+        ),
+    )
+
     size_long_axis_mm: float | None = Field(
         default=None,
         ge=0,

@@ -203,6 +203,20 @@ the null or unknown representation allowed by the requested output schema.
 
 Preserve clinically meaningful values and terminology as documented.
 
+Patient-identity safety rules:
+- actively look for an explicitly labeled DOB, Date of Birth, or Birth Date field;
+- populate date_of_birth only from that explicitly documented patient DOB;
+- never calculate or infer date_of_birth from age;
+- never use encounter date, service date, requested date, authorization date,
+  report date, specimen date, signature date, or another non-DOB date as date_of_birth;
+- populate mrn only from an identifier explicitly labeled MRN, Medical Record Number,
+  or an unambiguous equivalent medical-record identifier;
+- never map an insurance/member identifier, Medicare ID/MBI, beneficiary ID,
+  subscriber ID, policy number, authorization/tracking number, accession number,
+  or document identifier into mrn;
+- when an identity field is not explicitly established, return null rather than
+  deriving it from another identity field.
+
 Return only the structured output required by the supplied response schema.
 """.strip()
 

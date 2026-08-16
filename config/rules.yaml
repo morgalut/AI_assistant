@@ -3,40 +3,44 @@
 # =============================================================================
 #
 # Purpose:
-#   Configuration for the deterministic Prior Authorization rule engine.
+#   Deterministic configuration for the Prior Authorization review engine.
 #
 # Important:
 #   These rules belong to the current assignment/prototype.
-#
-#   They must NOT be interpreted as a complete production payer policy or
-#   universally applicable medical guideline.
+#   They are not a complete production payer policy or universal medical
+#   guideline.
 #
 # Architecture:
 #
-#   ClinicalFacts
-#        +
-#   Evidence
-#        ↓
-#   app/rules/approval.py
-#        +
-#   this configuration
-#        ↓
-#   C1 / C2 / C3 / C4
-#        ↓
-#   APPROVE / MANUAL_REVIEW
+#   Extracted Documents
+#          │
+#          ├── per-document identity
+#          │       ↓
+#          │   Consistency
+#          │
+#          └── ClinicalFacts + Evidence
+#                      │
+#                      ▼
+#              Deterministic Rules
+#                      │
+#               C1 / C2 / C3 / C4
+#                      │
+#                      ▼
+#            APPROVE / MANUAL_REVIEW
 #
-# The LLM never modifies these values.
+# The LLM may extract/document facts and generate presentation text.
+# It must never modify deterministic rule thresholds, consistency severity,
+# criterion state, or the authoritative final decision.
 # =============================================================================
 
 
 rule_set:
   id: "pa-robotic-transbronchial-biopsy"
-
   version: "1.0"
 
   description: >
-    Prototype rules for evaluation of Prior Authorization requests for
-    robotic-assisted transbronchial lung biopsy.
+    Prototype deterministic rules for evaluation of Prior Authorization
+    requests for robotic-assisted transbronchial lung biopsy.
 
   decision_states:
     approve: "APPROVE"
@@ -47,18 +51,17 @@ rule_set:
 # C1 — Suspicious Pulmonary Nodule
 # =============================================================================
 #
-# The assignment requires evidence of a suspicious pulmonary nodule that
-# requires further investigation.
+# Purpose:
+#   Establish that submitted evidence documents a suspicious pulmonary nodule.
 #
-# The system can establish C1 using documented imaging characteristics.
-#
-# Missing information should result in UNKNOWN rather than automatic FAIL.
+# Safety:
+#   Missing evidence must not be interpreted as failure.
+#   Missing required evidence produces UNKNOWN.
 # =============================================================================
 
 criteria:
 
   c1_suspicious_nodule:
-
     enabled: true
 
     accepted_lung_rads:
@@ -80,15 +83,13 @@ criteria:
   # C2 — Tissue Sampling Recommended
   # ===========================================================================
   #
-  # Automatic approval requires explicit documentation that tissue sampling
-  # or biopsy is medically recommended.
+  # Tissue sampling or biopsy must be explicitly supported by submitted
+  # documentation.
   #
-  # This is intentionally not inferred from the presence of a suspicious
-  # lesion alone.
+  # Do not infer the recommendation merely because a suspicious lesion exists.
   # ===========================================================================
 
   c2_tissue_sampling:
-
     enabled: true
 
     require_explicit_recommendation: true
@@ -102,15 +103,11 @@ criteria:
   # C3 — Procedure Alignment
   # ===========================================================================
   #
-  # The requested procedure must be supported by the documented clinical
+  # The requested procedure must be aligned with the documented clinical
   # situation.
-  #
-  # The prototype expects robotic-assisted transbronchial biopsy and supporting
-  # rationale such as peripheral lesion accessibility or risk reduction.
   # ===========================================================================
 
   c3_procedure_alignment:
-
     enabled: true
 
     supported_procedures:
@@ -136,16 +133,13 @@ criteria:
   # C4 — Pre-Procedure Suitability
   # ===========================================================================
   #
-  # The assignment requires that pre-procedure testing does not identify a
-  # clear blocker.
+  # Required pre-procedure pulmonary-function and coagulation evidence must
+  # not establish a configured blocker.
   #
-  # The prototype uses the supplied PFT and coagulation values.
-  #
-  # Missing required evidence must produce UNKNOWN.
+  # Missing required values produce UNKNOWN.
   # ===========================================================================
 
   c4_preprocedure_suitability:
-
     enabled: true
 
     pulmonary_function:
@@ -158,14 +152,18 @@ criteria:
 
       require_dlco: true
 
-      # DLCO is currently captured for evidence and auditability,
-      # but the MVP does not apply a separate approval threshold here.
+      # DLCO must be present for evidence completeness.
+      #
+      # The current MVP does not define a separate deterministic approval
+      # threshold for DLCO.
       dlco_min_percent_predicted: null
 
     coagulation:
 
       require_pt: true
+
       require_inr: true
+
       require_ptt: true
 
       pt_seconds:
@@ -185,24 +183,127 @@ criteria:
 # Cross-Document Consistency
 # =============================================================================
 #
-# Material identity conflicts prevent automatic approval.
+# IMPORTANT ARCHITECTURAL RULE
+# ----------------------------
 #
-# Minor differences can generate warnings without necessarily stopping the
-# workflow.
+# Consistency operates on PER-DOCUMENT identity before canonical case
+# assembly.
+#
+# The following must remain separate:
+#
+#   Prior Auth patient
+#   Clinical Notes patient
+#   CT patient
+#   Laboratory patient
+#   PFT patient
+#
+# This is required because merging identity first could hide a real
+# cross-document conflict.
+#
+#
+# ---------------------------------------------------------------------------
+# Missing != conflicting
+# ---------------------------------------------------------------------------
+#
+# A missing identity value must never be interpreted as a contradictory value.
+#
+# Example:
+#
+#   Prior Auth DOB = 1952-03-15
+#   CT DOB         = 1952-03-15
+#   Labs DOB       = null
+#
+# Result:
+#
+#   DOB conflict = NO
+#
+# The missing Labs DOB may contribute to an identity/completeness warning,
+# but it does not establish another DOB.
+#
+#
+# ---------------------------------------------------------------------------
+# MRN
+# ---------------------------------------------------------------------------
+#
+# MRN is strong patient identity evidence.
+#
+# Example:
+#
+#   Prior Auth = 847291
+#   CT         = 847291
+#   Labs       = 123456
+#
+# Result:
+#
+#   patient.mrn = MATERIAL
+#
+#
+# ---------------------------------------------------------------------------
+# DOB
+# ---------------------------------------------------------------------------
+#
+# DOB is strong patient identity evidence.
+#
+# Example:
+#
+#   Prior Auth = 1952-03-15
+#   CT         = 1952-03-15
+#   Labs       = 1953-03-15
+#
+# Result:
+#
+#   patient.date_of_birth = MATERIAL
+#
+#
+# ---------------------------------------------------------------------------
+# Name
+# ---------------------------------------------------------------------------
+#
+# Names are weaker than MRN/DOB for the current MVP because equivalent names
+# can be represented differently.
+#
+# Example:
+#
+#   Margaret A. Johnson
+#   JOHNSON, MARGARET A.
+#
+# A formatting/order disagreement must not by itself block automatic approval.
+#
+# Name disagreement therefore remains WARNING.
+#
+#
+# ---------------------------------------------------------------------------
+# Age
+# ---------------------------------------------------------------------------
+#
+# Age is weaker identity evidence than DOB because:
+#
+#   - documents may have different creation dates;
+#   - a birthday may occur between documents;
+#   - narrative ages may be rounded/stale.
+#
+# Age disagreement therefore remains WARNING.
 # =============================================================================
 
 consistency:
 
   identity:
 
+    # A MATERIAL conflict exists only when multiple PRESENT normalized
+    # values disagree.
+    #
+    # Null/missing values must not become another value group.
     material_fields:
       - "patient.mrn"
       - "patient.date_of_birth"
 
+    # These differences remain visible for diagnostics but do not themselves
+    # prevent automatic approval.
     warning_fields:
       - "patient.name"
       - "patient.age"
 
+  # Genuine MATERIAL conflicts prevent automatic approval.
   material_conflict_blocks_approval: true
 
 
@@ -210,15 +311,19 @@ consistency:
 # Missing Evidence Policy
 # =============================================================================
 #
-# One of the most important safety rules in the system:
+# Critical invariant:
 #
-#     missing evidence != failed evidence
+#       missing evidence != failed evidence
 #
-# Therefore:
+# Required evidence missing:
 #
-#     missing required evidence -> UNKNOWN
-#     UNKNOWN criterion         -> MANUAL_REVIEW
+#       missing
+#          ↓
+#       UNKNOWN
+#          ↓
+#   MANUAL_REVIEW
 #
+# The engine must not manufacture PASS or FAIL from absent information.
 # =============================================================================
 
 missing_evidence:
@@ -230,6 +335,28 @@ missing_evidence:
 
 # =============================================================================
 # Decision Policy
+# =============================================================================
+#
+# APPROVE requires:
+#
+#   C1 = PASS
+#   C2 = PASS
+#   C3 = PASS
+#   C4 = PASS
+#
+# AND:
+#
+#   no MATERIAL consistency conflict
+#
+#
+# MANUAL_REVIEW is used when:
+#
+#   - required evidence produces UNKNOWN;
+#   - a configured criterion fails;
+#   - a genuine MATERIAL identity conflict exists.
+#
+#
+# DENY is deliberately unavailable in the current assignment.
 # =============================================================================
 
 decision:

@@ -6,42 +6,46 @@ canonical ClinicalFacts domain model.
 
 Architecture:
 
-    PriorAuthorizationExtraction
-                │
+    PriorAuthExtraction
+            │
     ClinicalNotesExtraction
-                │
-    CTExtraction
-                │
+            │
+        CTExtraction
+            │
     LaboratoryExtraction
-                │
+            │
     PulmonaryFunctionExtraction
-                │
-                ▼
-        ClinicalFactsAssembler
-                │
-                ▼
-           ClinicalFacts
-                │
-        ┌───────┴────────┐
-        ▼                ▼
-   consistency        evidence
-                         │
-                         ▼
-                       C1-C4
+            │
+            ▼
+    ClinicalFactsAssembler
+            │
+            ▼
+       ClinicalFacts
+            │
+      ┌─────┴─────┐
+      ▼           ▼
+ consistency    evidence
+                  │
+                  ▼
+                C1-C4
 
 
-Why this layer exists
----------------------
+Purpose
+-------
 
-Document extraction models represent what individual source documents say.
+Document-specific extraction models answer:
 
-ClinicalFacts represents the canonical case-level information consumed by
-the deterministic application pipeline.
+    "What did this individual document say?"
 
-Those are intentionally different concepts.
+ClinicalFacts answers:
 
-The assembler creates a controlled boundary between them instead of allowing
-individual extractors to mutate ClinicalFacts directly.
+    "What canonical decision-relevant facts are available to the
+     deterministic case-level pipeline?"
+
+Those concepts must remain separate.
+
+The assembler is the deterministic boundary that maps validated,
+document-local extraction results into the canonical ClinicalFacts model.
 
 
 Responsibilities
@@ -50,45 +54,112 @@ Responsibilities
 This module may:
 
 - copy validated extraction values into ClinicalFacts;
-- combine complementary values from different document types;
-- preserve missing values as None;
+- combine complementary facts from different document types;
+- preserve missing information as None;
 - perform deterministic representation mapping;
-- calculate deterministic derived representation fields only when that
-  derivation is explicitly part of canonical normalization.
+- convert extraction tuples into canonical list representations;
+- use explicitly defined source ownership;
+- avoid selecting a value when patient identity sources disagree.
 
 This module must NOT:
 
 - call an LLM;
 - parse PDFs;
+- select prompts;
+- select extraction schemas;
 - evaluate C1-C4;
-- decide APPROVE or MANUAL_REVIEW;
+- make an APPROVE or MANUAL_REVIEW decision;
 - resolve material cross-document conflicts;
-- silently choose between contradictory values;
 - invent missing clinical information;
-- apply authorization thresholds.
+- infer PET findings from CT findings;
+- infer recommendations from imaging findings;
+- apply medical thresholds;
+- classify coagulation measurements;
+- silently let repeated Clinical Notes values override dedicated sources.
 
 
-Important invariant
--------------------
+Canonical source ownership
+--------------------------
 
-Conflicting source values must not be silently resolved here.
+The current workflow defines the following source ownership.
 
-Example:
+Prior Authorization:
+    - requested procedure;
+    - CPT codes;
+    - diagnosis codes;
+    - requested date;
+    - requesting physician;
+    - requested facility;
+    - patient identity candidate.
 
-    PA request MRN = "123"
-    CT report MRN  = "999"
+Clinical Notes:
+    - PET findings;
+    - relevant history;
+    - documented clinical recommendation;
+    - patient identity candidate.
 
-The assembler must not arbitrarily decide which MRN is correct.
+CT Chest:
+    - canonical pulmonary nodule / imaging facts;
+    - patient identity candidate.
 
-Cross-document disagreement belongs to the consistency layer.
+Laboratory Results:
+    - coagulation measurements;
+    - patient identity candidate.
 
-For that reason, the assembler uses explicit source precedence only for fields
-whose source ownership is defined by the application contract.
+Pulmonary Function Tests:
+    - pulmonary-function measurements;
+    - explicitly documented procedure tolerance;
+    - patient identity candidate.
+
+
+Important repeated-data rule
+----------------------------
+
+Clinical Notes may repeat:
+
+    nodule information
+    procedure information
+
+but those values do not automatically become canonical.
+
+For example:
+
+    Clinical Notes nodule
+        vs.
+    CT nodule
+
+must be available to consistency checking.
+
+The assembler uses CT as the canonical imaging source.
+
+Likewise:
+
+    Clinical Notes procedure
+        vs.
+    Prior Authorization requested procedure
+
+must be available to consistency checking.
+
+The assembler uses Prior Authorization as the canonical request source.
+
+
+Identity rule
+-------------
+
+Patient identity is different because no single source is silently trusted.
+
+All available non-null patient identity values participate.
+
+If available values disagree, the canonical field remains None.
+
+The consistency layer is responsible for recording the actual conflict.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
+from typing import TypeVar
 
 from app.domain.facts import (
     ClinicalFacts,
@@ -102,29 +173,61 @@ from app.domain.facts import (
     PulmonaryNoduleFacts,
     RelevantHistoryFacts,
 )
-
+from app.extraction.schemas.clinical_notes import (
+    ClinicalNotesExtraction,
+)
+from app.extraction.schemas.ct import CTExtraction
 from app.extraction.schemas.labs import LaboratoryExtraction
 from app.extraction.schemas.pft import PulmonaryFunctionExtraction
+from app.extraction.schemas.prior_auth import PriorAuthExtraction
 
 
 # =============================================================================
-# Input
+# Generic Helper Type
 # =============================================================================
 
 
-@dataclass(frozen=True, slots=True)
+T = TypeVar("T")
+
+
+# =============================================================================
+# Assembly Input
+# =============================================================================
+
+
+@dataclass(
+    frozen=True,
+    slots=True,
+)
 class ClinicalFactsAssemblyInput:
     """
-    Validated extraction results available for case-level assembly.
+    Validated document-specific extraction results available for assembly.
 
-    Each extraction is optional because the application must be able to
-    represent incomplete packets.
+    Every document extraction is optional.
+
+    This is intentional.
+
+    The application must be able to represent incomplete medical packets
+    without fabricating replacement information.
+
+    Example:
+
+        ClinicalFactsAssemblyInput(
+            prior_auth=prior_auth_extraction,
+            clinical_notes=clinical_notes_extraction,
+            ct=ct_extraction,
+            laboratory=laboratory_extraction,
+            pulmonary_function=pft_extraction,
+        )
 
     Missing documents remain None.
-
-    The assembler must never fabricate a replacement document or replacement
-    facts.
     """
+
+    prior_auth: PriorAuthExtraction | None = None
+
+    clinical_notes: ClinicalNotesExtraction | None = None
+
+    ct: CTExtraction | None = None
 
     laboratory: LaboratoryExtraction | None = None
 
@@ -138,11 +241,12 @@ class ClinicalFactsAssemblyInput:
 
 class ClinicalFactsAssembler:
     """
-    Convert validated document extraction results into ClinicalFacts.
+    Deterministically assemble document-local extraction results.
 
-    This class is intentionally deterministic.
+    Identical ClinicalFactsAssemblyInput must always produce identical
+    ClinicalFacts.
 
-    The same extraction input must always produce the same ClinicalFacts.
+    No external service or LLM is allowed at this boundary.
     """
 
     def assemble(
@@ -152,34 +256,40 @@ class ClinicalFactsAssembler:
         """
         Build canonical ClinicalFacts.
 
-        At the current development stage, laboratory and pulmonary-function
-        schemas are wired here.
+        Each canonical section is delegated to a focused mapping method.
 
-        The PA request, clinical-notes, and CT schemas should be added to the
-        assembly input as their exact contracts are finalized.
-
-        We deliberately do not guess their field names here.
+        This keeps the mapping rules explicit and independently testable.
         """
 
         return ClinicalFacts(
             patient=self._build_patient(
                 source
             ),
-            request=ProcedureRequest(),
-            nodule=PulmonaryNoduleFacts(),
-            pet=PETFacts(),
+            request=self._build_request(
+                source.prior_auth
+            ),
+            nodule=self._build_nodule(
+                source.ct
+            ),
+            pet=self._build_pet(
+                source.clinical_notes
+            ),
             pulmonary_function=self._build_pulmonary_function(
                 source.pulmonary_function
             ),
             coagulation=self._build_coagulation(
                 source.laboratory
             ),
-            recommendation=ClinicalRecommendationFacts(),
-            history=RelevantHistoryFacts(),
+            recommendation=self._build_recommendation(
+                source.clinical_notes
+            ),
+            history=self._build_history(
+                source.clinical_notes
+            ),
         )
 
     # =========================================================================
-    # Patient
+    # Patient Identity
     # =========================================================================
 
     @staticmethod
@@ -187,48 +297,146 @@ class ClinicalFactsAssembler:
         source: ClinicalFactsAssemblyInput,
     ) -> PatientIdentity:
         """
-        Build patient identity without hiding cross-document conflicts.
+        Build canonical patient identity from all available documents.
 
-        For now, we use a value only when all available non-null values for
-        that field agree.
+        A value is accepted only when all available non-null values for that
+        field agree exactly.
 
-        If two extraction results disagree, the canonical value remains None.
+        Example:
 
-        The consistency layer remains responsible for recording the actual
-        conflict.
+            PA MRN       = "847291"
+            Notes MRN    = "847291"
+            CT MRN       = "847291"
+            Labs MRN     = "847291"
+            PFT MRN      = "847291"
+
+                -> "847291"
+
+        Conflict example:
+
+            PA MRN       = "847291"
+            CT MRN       = "999999"
+
+                -> None
+
+        This method does not create ConsistencyConflict objects.
+
+        Conflict reporting belongs to app.consistency.checker.
         """
 
         names: list[str] = []
         mrns: list[str] = []
-        dates_of_birth = []
+        dates_of_birth: list[date] = []
+
+        # ---------------------------------------------------------------------
+        # Prior Authorization
+        # ---------------------------------------------------------------------
+
+        if source.prior_auth is not None:
+            patient = source.prior_auth.patient
+
+            _append_if_not_none(
+                names,
+                patient.name,
+            )
+
+            _append_if_not_none(
+                mrns,
+                patient.mrn,
+            )
+
+            _append_if_not_none(
+                dates_of_birth,
+                patient.date_of_birth,
+            )
+
+        # ---------------------------------------------------------------------
+        # Clinical Notes
+        # ---------------------------------------------------------------------
+
+        if source.clinical_notes is not None:
+            patient = source.clinical_notes.patient
+
+            _append_if_not_none(
+                names,
+                patient.name,
+            )
+
+            _append_if_not_none(
+                mrns,
+                patient.mrn,
+            )
+
+            _append_if_not_none(
+                dates_of_birth,
+                patient.date_of_birth,
+            )
+
+        # ---------------------------------------------------------------------
+        # CT Chest
+        # ---------------------------------------------------------------------
+
+        if source.ct is not None:
+            patient = source.ct.patient
+
+            _append_if_not_none(
+                names,
+                patient.name,
+            )
+
+            _append_if_not_none(
+                mrns,
+                patient.mrn,
+            )
+
+            _append_if_not_none(
+                dates_of_birth,
+                patient.date_of_birth,
+            )
+
+        # ---------------------------------------------------------------------
+        # Laboratory Results
+        # ---------------------------------------------------------------------
 
         if source.laboratory is not None:
             patient = source.laboratory.patient
 
-            if patient.name is not None:
-                names.append(patient.name)
+            _append_if_not_none(
+                names,
+                patient.name,
+            )
 
-            if patient.mrn is not None:
-                mrns.append(patient.mrn)
+            _append_if_not_none(
+                mrns,
+                patient.mrn,
+            )
 
-            if patient.date_of_birth is not None:
-                dates_of_birth.append(
-                    patient.date_of_birth
-                )
+            _append_if_not_none(
+                dates_of_birth,
+                patient.date_of_birth,
+            )
+
+        # ---------------------------------------------------------------------
+        # Pulmonary Function Tests
+        # ---------------------------------------------------------------------
 
         if source.pulmonary_function is not None:
             patient = source.pulmonary_function.patient
 
-            if patient.name is not None:
-                names.append(patient.name)
+            _append_if_not_none(
+                names,
+                patient.name,
+            )
 
-            if patient.mrn is not None:
-                mrns.append(patient.mrn)
+            _append_if_not_none(
+                mrns,
+                patient.mrn,
+            )
 
-            if patient.date_of_birth is not None:
-                dates_of_birth.append(
-                    patient.date_of_birth
-                )
+            _append_if_not_none(
+                dates_of_birth,
+                patient.date_of_birth,
+            )
 
         return PatientIdentity(
             name=_single_consistent_value(
@@ -243,6 +451,160 @@ class ClinicalFactsAssembler:
         )
 
     # =========================================================================
+    # Procedure Request
+    # =========================================================================
+
+    @staticmethod
+    def _build_request(
+        extraction: PriorAuthExtraction | None,
+    ) -> ProcedureRequest:
+        """
+        Map the Prior Authorization request into canonical procedure facts.
+
+        Prior Authorization owns the canonical requested-procedure fields.
+
+        Clinical Notes may independently describe a planned/recommended
+        procedure, but that information must not silently replace the
+        authorization request.
+
+        Mapping:
+
+            procedure.procedure_name
+                -> request.procedure_name
+
+            procedure.cpt_codes
+                -> request.cpt_codes
+
+            procedure.diagnosis_codes
+                -> request.diagnosis_codes
+
+            procedure.requested_date
+                -> request.requested_date
+
+            requesting_provider.name
+                -> request.requesting_physician
+
+            facility.name
+                -> request.facility
+        """
+
+        if extraction is None:
+            return ProcedureRequest()
+
+        return ProcedureRequest(
+            procedure_name=(
+                extraction
+                .procedure
+                .procedure_name
+            ),
+            cpt_codes=list(
+                extraction
+                .procedure
+                .cpt_codes
+            ),
+            diagnosis_codes=list(
+                extraction
+                .procedure
+                .diagnosis_codes
+            ),
+            requested_date=(
+                extraction
+                .procedure
+                .requested_date
+            ),
+            requesting_physician=(
+                extraction
+                .requesting_provider
+                .name
+            ),
+            facility=(
+                extraction
+                .facility
+                .name
+            ),
+        )
+
+    # =========================================================================
+    # Pulmonary Nodule
+    # =========================================================================
+
+    @staticmethod
+    def _build_nodule(
+        extraction: CTExtraction | None,
+    ) -> PulmonaryNoduleFacts:
+        """
+        Map dedicated CT findings into canonical pulmonary-nodule facts.
+
+        CT is the canonical imaging source for the current workflow.
+
+        Clinical Notes may repeat nodule information, but repeated values
+        should be used by consistency checking rather than silently replacing
+        dedicated CT findings.
+
+        No clinical interpretation occurs here.
+        """
+
+        if extraction is None:
+            return PulmonaryNoduleFacts()
+
+        nodule = extraction.nodule
+
+        return PulmonaryNoduleFacts(
+            location=nodule.location,
+            finding=extraction.report.impression,
+            size_long_axis_mm=(
+                nodule.size_long_axis_mm
+            ),
+            size_short_axis_mm=(
+                nodule.size_short_axis_mm
+            ),
+            morphology=list(
+                nodule.morphology
+            ),
+            lung_rads=nodule.lung_rads,
+            interval_growth=nodule.interval_growth,
+        )
+
+    # =========================================================================
+    # PET
+    # =========================================================================
+
+    @staticmethod
+    def _build_pet(
+        extraction: ClinicalNotesExtraction | None,
+    ) -> PETFacts:
+        """
+        Map explicitly documented PET information from Clinical Notes.
+
+        The current packet does not require a dedicated PET document.
+
+        PET facts must not be inferred from:
+
+            CT morphology
+            lesion size
+            Lung-RADS
+            clinical recommendation
+
+        Only the validated ClinicalNotesPET fields are copied.
+        """
+
+        if extraction is None:
+            return PETFacts()
+
+        return PETFacts(
+            suv_max=(
+                extraction
+                .pet
+                .suv_max
+            ),
+            fdg_avid=(
+                extraction
+                .pet
+                .fdg_avid
+            ),
+        )
+
+    # =========================================================================
     # Pulmonary Function
     # =========================================================================
 
@@ -253,7 +615,17 @@ class ClinicalFactsAssembler:
         """
         Map PFT extraction into canonical pulmonary-function facts.
 
-        No C4 thresholds are evaluated here.
+        No C4 rule is evaluated here.
+
+        Specifically, this method does not:
+
+        - compare FEV1 with a threshold;
+        - compare DLCO with a threshold;
+        - calculate predicted values;
+        - infer procedure tolerance from measurements.
+
+        procedure_tolerated is copied only when the PFT extraction explicitly
+        establishes it.
         """
 
         if extraction is None:
@@ -288,15 +660,13 @@ class ClinicalFactsAssembler:
         """
         Map laboratory measurements into canonical coagulation facts.
 
-        Important:
+        Numeric source measurements are preserved.
 
-        NORMAL / ABNORMAL must not be guessed here.
+        NORMAL / ABNORMAL is deliberately not calculated here.
 
-        The laboratory extraction does not establish the deterministic
-        classification.
+        That classification belongs to deterministic rule/configuration code.
 
-        Until the dedicated deterministic coagulation normalizer evaluates
-        the measurements, status remains UNKNOWN.
+        Therefore status remains UNKNOWN at assembly time.
         """
 
         if extraction is None:
@@ -323,31 +693,179 @@ class ClinicalFactsAssembler:
             status=CoagulationStatus.UNKNOWN,
         )
 
+    # =========================================================================
+    # Clinical Recommendation
+    # =========================================================================
+
+    @staticmethod
+    def _build_recommendation(
+        extraction: ClinicalNotesExtraction | None,
+    ) -> ClinicalRecommendationFacts:
+        """
+        Map documented clinical recommendations from Clinical Notes.
+
+        These values describe what the clinician documented.
+
+        They are not the authorization system's own recommendation.
+
+        For example:
+
+            biopsy_recommended = True
+
+        means:
+
+            the supplied clinical documentation explicitly recommends biopsy
+
+        It does NOT mean:
+
+            authorization decision = APPROVE
+        """
+
+        if extraction is None:
+            return ClinicalRecommendationFacts()
+
+        recommendation = extraction.recommendation
+
+        return ClinicalRecommendationFacts(
+            tissue_sampling_recommended=(
+                recommendation
+                .tissue_sampling_recommended
+            ),
+            biopsy_recommended=(
+                recommendation
+                .biopsy_recommended
+            ),
+            robotic_bronchoscopy_rationale=(
+                recommendation
+                .robotic_bronchoscopy_rationale
+            ),
+            lower_pneumothorax_risk_documented=(
+                recommendation
+                .lower_pneumothorax_risk_documented
+            ),
+        )
+
+    # =========================================================================
+    # Relevant History
+    # =========================================================================
+
+    @staticmethod
+    def _build_history(
+        extraction: ClinicalNotesExtraction | None,
+    ) -> RelevantHistoryFacts:
+        """
+        Map explicitly documented relevant history from Clinical Notes.
+
+        Optional boolean semantics are preserved:
+
+            True
+                explicitly established
+
+            False
+                explicitly established as absent
+
+            None
+                not established by the document
+
+        Missing information must never automatically become False.
+        """
+
+        if extraction is None:
+            return RelevantHistoryFacts()
+
+        history = extraction.history
+
+        return RelevantHistoryFacts(
+            copd_documented=(
+                history
+                .copd_documented
+            ),
+            smoking_history_documented=(
+                history
+                .smoking_history_documented
+            ),
+            prior_malignancy_documented=(
+                history
+                .prior_malignancy_documented
+            ),
+        )
+
 
 # =============================================================================
 # Helpers
 # =============================================================================
 
 
+def _append_if_not_none(
+    values: list[T],
+    value: T | None,
+) -> None:
+    """
+    Append a value only when it is explicitly available.
+
+    Only None means missing.
+
+    The helper deliberately does not use:
+
+        if value:
+
+    because valid domain values may include:
+
+        False
+        0
+        0.0
+        ""
+
+    and must not be silently converted into missing information.
+    """
+
+    if value is not None:
+        values.append(
+            value
+        )
+
+
 def _single_consistent_value(
-    values: list,
-):
+    values: list[T],
+) -> T | None:
     """
     Return a value only when all available values agree.
 
     Examples:
 
-        []                  -> None
-        ["847291"]          -> "847291"
-        ["847291", "847291"] -> "847291"
-        ["847291", "999999"] -> None
+        []
+            -> None
 
-    This helper intentionally does not report the conflict.
+        ["847291"]
+            -> "847291"
 
-    Conflict reporting belongs to the consistency layer.
+        ["847291", "847291"]
+            -> "847291"
 
-    Its purpose here is simply to prevent the assembler from silently choosing
-    one contradictory source over another.
+        ["847291", "999999"]
+            -> None
+
+    Conflict reporting does not happen here.
+
+    app.consistency.checker owns that responsibility.
+
+    This helper only prevents canonical assembly from silently selecting one
+    contradictory value.
+
+    It deliberately performs exact comparison rather than identity
+    normalization.
+
+    For example:
+
+        "Margaret A. Johnson"
+
+    and:
+
+        "MARGARET A JOHNSON"
+
+    are not normalized here.
+
+    Normalization policy belongs to the consistency layer.
     """
 
     if not values:

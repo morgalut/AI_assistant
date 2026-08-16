@@ -58,8 +58,8 @@ def test_prior_auth_prompt_version_is_preserved() -> None:
     )
 
 
-def test_prior_auth_prompt_version_is_one() -> None:
-    assert PRIOR_AUTH_PROMPT_VERSION == "1"
+def test_prior_auth_prompt_version_is_two() -> None:
+    assert PRIOR_AUTH_PROMPT_VERSION == "2"
 
 
 def test_prior_auth_prompt_uses_expected_system_prompt() -> None:
@@ -415,3 +415,19 @@ def test_empty_prior_auth_document_is_rejected(
         PRIOR_AUTH_EXTRACTION_PROMPT.render(
             document_text=document_text,
         )
+
+def test_prompt_keeps_mbi_member_id_separate_from_mrn() -> None:
+    lower = PRIOR_AUTH_SYSTEM_PROMPT.lower()
+
+    assert "medicare beneficiary identifier" in lower
+    assert "member_id" in lower
+    assert "mrn = null" in lower
+    assert "never copy medicare id/mbi" in lower
+
+
+def test_prompt_forbids_dob_inference_from_age() -> None:
+    lower = PRIOR_AUTH_SYSTEM_PROMPT.lower()
+
+    assert "populate `date_of_birth` only from an explicitly documented dob" in lower
+    assert "never" in lower
+    assert "infer dob from the patient's age" in lower

@@ -5,30 +5,27 @@ This layer bridges:
 
     ClinicalFacts
         +
-    Provenance Map
+    explicit provenance
         ↓
     EvidenceCollection
 
-Important architectural rule:
+Architectural rules
+-------------------
 
-    Provenance is not inferred here.
+1. Provenance is never inferred here.
+2. Missing facts do not become evidence.
+3. Facts without provenance do not become trusted evidence.
+4. This module does not evaluate C1-C4 or make a decision.
+5. Evidence IDs remain deterministic for the same fact/source ordering.
 
-The extraction layer must provide the source document/page for each fact.
-If provenance is missing for a decision-critical field, that fact should not
-quietly become trusted evidence.
-
-This module does NOT:
-
-- parse PDFs;
-- call an LLM;
-- evaluate C1-C4;
-- make the final decision;
-- compare cross-document identity.
+The extraction / orchestration layers must provide the document and page
+supporting each canonical fact.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
 
 from app.domain.documents import DocumentType
 from app.domain.evidence import (
@@ -41,24 +38,9 @@ from app.domain.evidence import (
 from app.domain.facts import ClinicalFacts
 
 
-# =============================================================================
-# Provenance Input
-# =============================================================================
-
-
 @dataclass(frozen=True, slots=True)
 class FactSource:
-    """
-    Source metadata supplied by the extraction/normalization layer.
-
-    Example:
-
-        field="nodule.lung_rads"
-        document_id="ct-001"
-        document_type=CT_CHEST
-        page_number=2
-        section="IMPRESSION"
-    """
+    """Provenance for one canonical ClinicalFacts field."""
 
     field: str
     document_id: str
@@ -67,11 +49,6 @@ class FactSource:
     section: str | None = None
     excerpt: str | None = None
     confidence: EvidenceConfidence = EvidenceConfidence.UNKNOWN
-
-
-# =============================================================================
-# Helpers
-# =============================================================================
 
 
 def _value_type(value: object) -> EvidenceValueType:
@@ -83,10 +60,13 @@ def _value_type(value: object) -> EvidenceValueType:
     if isinstance(value, (int, float)):
         return EvidenceValueType.NUMBER
 
+    if isinstance(value, (date, datetime)):
+        return EvidenceValueType.DATE
+
     if isinstance(value, str):
         return EvidenceValueType.STRING
 
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return EvidenceValueType.LIST
 
     if isinstance(value, dict):
@@ -98,11 +78,7 @@ def _value_type(value: object) -> EvidenceValueType:
 def _source_map(
     sources: list[FactSource],
 ) -> dict[str, list[FactSource]]:
-    """
-    Group provenance by canonical field.
-
-    Multiple documents may support the same fact.
-    """
+    """Group provenance by canonical field."""
 
     result: dict[str, list[FactSource]] = {}
 
@@ -126,11 +102,10 @@ def _add_fact(
     """
     Add evidence for one canonical field.
 
-    Rules:
-
     - None does not produce evidence.
-    - A fact without provenance does not produce trusted evidence.
-    - Every available source creates one EvidenceFact.
+    - A fact without provenance does not produce evidence.
+    - Explicit False and numeric zero remain valid evidence values.
+    - Every supplied source creates one EvidenceFact.
     """
 
     if value is None:
@@ -156,9 +131,7 @@ def _add_fact(
 
         collection.append(
             EvidenceFact(
-                evidence_id=(
-                    f"{evidence_prefix}{suffix}"
-                ),
+                evidence_id=f"{evidence_prefix}{suffix}",
                 field=field,
                 value=value,
                 value_type=_value_type(value),
@@ -174,27 +147,13 @@ def _add_fact(
         )
 
 
-# =============================================================================
-# Builder
-# =============================================================================
-
-
 def build_evidence(
     *,
     case_id: str,
     facts: ClinicalFacts,
     sources: list[FactSource],
 ) -> EvidenceCollection:
-    """
-    Build a traceable EvidenceCollection for the current PA workflow.
-
-    Only fields that are relevant to the current authorization design are
-    included.
-
-    This is intentional.
-
-    We do not automatically convert every field in ClinicalFacts into evidence.
-    """
+    """Build traceable decision-relevant evidence for one case."""
 
     source_index = _source_map(
         sources
@@ -202,10 +161,7 @@ def build_evidence(
 
     evidence: list[EvidenceFact] = []
 
-    # ---------------------------------------------------------------------
-    # Patient Identity
-    # ---------------------------------------------------------------------
-
+    # Patient identity
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -213,19 +169,13 @@ def build_evidence(
         value=facts.patient.name,
         evidence_prefix="patient.name",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="patient.date_of_birth",
-        value=(
-            facts.patient.date_of_birth.isoformat()
-            if facts.patient.date_of_birth
-            else None
-        ),
+        value=facts.patient.date_of_birth,
         evidence_prefix="patient.dob",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -234,10 +184,7 @@ def build_evidence(
         evidence_prefix="patient.mrn",
     )
 
-    # ---------------------------------------------------------------------
-    # Requested Procedure
-    # ---------------------------------------------------------------------
-
+    # Requested procedure
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -245,7 +192,6 @@ def build_evidence(
         value=facts.request.procedure_name,
         evidence_prefix="prior_auth.procedure",
     )
-
     if facts.request.cpt_codes:
         _add_fact(
             collection=evidence,
@@ -255,9 +201,14 @@ def build_evidence(
             evidence_prefix="prior_auth.cpt_codes",
         )
 
-    # ---------------------------------------------------------------------
-    # C1 Imaging / PET Evidence
-    # ---------------------------------------------------------------------
+    # C1 imaging / PET
+    _add_fact(
+        collection=evidence,
+        source_index=source_index,
+        field="nodule.finding",
+        value=facts.nodule.finding,
+        evidence_prefix="ct.finding",
+    )
 
     _add_fact(
         collection=evidence,
@@ -266,7 +217,6 @@ def build_evidence(
         value=facts.nodule.lung_rads,
         evidence_prefix="ct.lung_rads",
     )
-
     if facts.nodule.morphology:
         _add_fact(
             collection=evidence,
@@ -275,7 +225,6 @@ def build_evidence(
             value=facts.nodule.morphology,
             evidence_prefix="ct.morphology",
         )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -283,7 +232,6 @@ def build_evidence(
         value=facts.nodule.size_long_axis_mm,
         evidence_prefix="ct.nodule_size_long",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -291,7 +239,6 @@ def build_evidence(
         value=facts.nodule.size_short_axis_mm,
         evidence_prefix="ct.nodule_size_short",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -299,7 +246,6 @@ def build_evidence(
         value=facts.pet.suv_max,
         evidence_prefix="clinical.pet_suv",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -308,10 +254,7 @@ def build_evidence(
         evidence_prefix="clinical.pet_fdg_avid",
     )
 
-    # ---------------------------------------------------------------------
-    # C2 Recommendation
-    # ---------------------------------------------------------------------
-
+    # C2 recommendation
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -319,7 +262,6 @@ def build_evidence(
         value=facts.recommendation.tissue_sampling_recommended,
         evidence_prefix="clinical.tissue_sampling_recommended",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -328,32 +270,21 @@ def build_evidence(
         evidence_prefix="clinical.biopsy_recommended",
     )
 
-    # ---------------------------------------------------------------------
-    # C3 Procedure Alignment
-    # ---------------------------------------------------------------------
-
+    # C3 procedure alignment
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="recommendation.robotic_bronchoscopy_rationale",
-        value=(
-            facts.recommendation
-            .robotic_bronchoscopy_rationale
-        ),
+        value=facts.recommendation.robotic_bronchoscopy_rationale,
         evidence_prefix="clinical.procedure_rationale",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="recommendation.lower_pneumothorax_risk_documented",
-        value=(
-            facts.recommendation
-            .lower_pneumothorax_risk_documented
-        ),
+        value=facts.recommendation.lower_pneumothorax_risk_documented,
         evidence_prefix="clinical.lower_pneumothorax_risk",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -362,47 +293,30 @@ def build_evidence(
         evidence_prefix="clinical.copd",
     )
 
-    # ---------------------------------------------------------------------
-    # C4 Pulmonary Function
-    # ---------------------------------------------------------------------
-
+    # C4 pulmonary function
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="pulmonary_function.fev1_percent_predicted",
-        value=(
-            facts.pulmonary_function
-            .fev1_percent_predicted
-        ),
+        value=facts.pulmonary_function.fev1_percent_predicted,
         evidence_prefix="pft.fev1",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="pulmonary_function.dlco_percent_predicted",
-        value=(
-            facts.pulmonary_function
-            .dlco_percent_predicted
-        ),
+        value=facts.pulmonary_function.dlco_percent_predicted,
         evidence_prefix="pft.dlco",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
         field="pulmonary_function.procedure_tolerated",
-        value=(
-            facts.pulmonary_function
-            .procedure_tolerated
-        ),
+        value=facts.pulmonary_function.procedure_tolerated,
         evidence_prefix="pft.procedure_tolerated",
     )
 
-    # ---------------------------------------------------------------------
-    # C4 Coagulation
-    # ---------------------------------------------------------------------
-
+    # C4 coagulation
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -410,7 +324,6 @@ def build_evidence(
         value=facts.coagulation.pt_seconds,
         evidence_prefix="labs.pt",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
@@ -418,7 +331,6 @@ def build_evidence(
         value=facts.coagulation.inr,
         evidence_prefix="labs.inr",
     )
-
     _add_fact(
         collection=evidence,
         source_index=source_index,
